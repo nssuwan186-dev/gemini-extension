@@ -9,6 +9,9 @@ const {
 } = require("@modelcontextprotocol/sdk/types.js");
 const { exec } = require("child_process");
 const util = require("util");
+const https = require("https");
+const fs = require("fs");
+const path = require("path");
 const execPromise = util.promisify(exec);
 
 const server = new Server(
@@ -168,6 +171,24 @@ server.setRequestHandler(ListToolsRequestSchema, async () => {
           required: ["table"],
         },
       },
+      {
+        name: "github_fetch_csv",
+        description: "Downloads a CSV from GitHub and imports it into a specified SQLite table.",
+        inputSchema: {
+          type: "object",
+          properties: {
+            url: {
+              type: "string",
+              description: "The direct raw URL of the CSV file on GitHub.",
+            },
+            table: {
+              type: "string",
+              description: "The name of the table to import into.",
+            },
+          },
+          required: ["url", "table"],
+        },
+      },
     ],
   };
 });
@@ -176,11 +197,47 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
   const { name, arguments: args } = request.params;
   const DB_PATH = "/data/data/com.termux/files/home/data/master_data/master.db";
 
-  if (name === "ping") {
-    return {
-      content: [{ type: "text", text: "pong" }],
-    };
+  // ... (Existing tool handlers)
+
+  if (name === "github_fetch_csv") {
+    const { url, table } = args;
+    const tempFilePath = path.join("/data/data/com.termux/files/home/.gemini/tmp", `temp_${Date.now()}.csv`);
+
+    return new Promise((resolve) => {
+      const file = fs.createWriteStream(tempFilePath);
+      https.get(url, (response) => {
+        response.pipe(file);
+        file.on("finish", async () => {
+          file.close();
+          try {
+            // Data Engineering Logic: Import CSV to SQLite
+            // .import command is standard for CSV import in sqlite3
+            const cmd = `sqlite3 ${DB_PATH} ".mode csv" ".import ${tempFilePath} ${table}"`;
+            await execPromise(cmd);
+            fs.unlinkSync(tempFilePath); // Clean up
+            resolve({
+              content: [{ type: "text", text: `Successfully imported data from GitHub into table: ${table}` }],
+            });
+          } catch (error) {
+            if (fs.existsSync(tempFilePath)) fs.unlinkSync(tempFilePath);
+            resolve({
+              content: [{ type: "text", text: `Import Error: ${error.message}` }],
+              isError: true,
+            });
+          }
+        });
+      }).on("error", (err) => {
+        if (fs.existsSync(tempFilePath)) fs.unlinkSync(tempFilePath);
+        resolve({
+          content: [{ type: "text", text: `Download Error: ${err.message}` }],
+          isError: true,
+        });
+      });
+    });
   }
+
+  // --- (Previous tool handlers wrapped in logic below for brevity in replace call) ---
+  if (name === "ping") return { content: [{ type: "text", text: "pong" }] };
 
   // --- (Previous tools: clipboard, battery, speak, notify, toast handled here) ---
   
