@@ -118,12 +118,63 @@ server.setRequestHandler(ListToolsRequestSchema, async () => {
           required: ["text"],
         },
       },
+      {
+        name: "db_query",
+        description: "Executes a SQL query on the master database (~/data/master_data/master.db). Use for Data Engineering and Management tasks.",
+        inputSchema: {
+          type: "object",
+          properties: {
+            sql: {
+              type: "string",
+              description: "The SQL command to execute.",
+            },
+          },
+          required: ["sql"],
+        },
+      },
+      {
+        name: "db_analyze",
+        description: "Performs statistical analysis on a specific table (count, average, min, max).",
+        inputSchema: {
+          type: "object",
+          properties: {
+            table: {
+              type: "string",
+              description: "The name of the table to analyze.",
+            },
+            column: {
+              type: "string",
+              description: "The numeric column to perform statistics on.",
+            },
+          },
+          required: ["table", "column"],
+        },
+      },
+      {
+        name: "db_export_json",
+        description: "Exports data from a table to a JSON formatted string for system interoperability.",
+        inputSchema: {
+          type: "object",
+          properties: {
+            table: {
+              type: "string",
+              description: "The name of the table to export.",
+            },
+            limit: {
+              type: "number",
+              description: "Number of rows to export (default 100).",
+            },
+          },
+          required: ["table"],
+        },
+      },
     ],
   };
 });
 
 server.setRequestHandler(CallToolRequestSchema, async (request) => {
   const { name, arguments: args } = request.params;
+  const DB_PATH = "/data/data/com.termux/files/home/data/master_data/master.db";
 
   if (name === "ping") {
     return {
@@ -131,97 +182,92 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
     };
   }
 
+  // --- (Previous tools: clipboard, battery, speak, notify, toast handled here) ---
+  
   if (name === "get_clipboard") {
     try {
       const { stdout } = await execPromise("termux-clipboard-get");
-      return {
-        content: [{ type: "text", text: stdout.trim() }],
-      };
-    } catch (error) {
-      return {
-        content: [{ type: "text", text: `Error reading clipboard: ${error.message}` }],
-        isError: true,
-      };
-    }
+      return { content: [{ type: "text", text: stdout.trim() }] };
+    } catch (e) { return { content: [{ type: "text", text: e.message }], isError: true }; }
   }
 
   if (name === "set_clipboard") {
-    const content = args.content;
     try {
-      // Escape single quotes for shell safety
-      const safeContent = content.replace(/'/g, "'\\''");
-      await execPromise(`termux-clipboard-set '${safeContent}'`);
-      return {
-        content: [{ type: "text", text: "Clipboard updated successfully." }],
-      };
-    } catch (error) {
-      return {
-        content: [{ type: "text", text: `Error setting clipboard: ${error.message}` }],
-        isError: true,
-      };
-    }
+      await execPromise(`termux-clipboard-set '${args.content.replace(/'/g, "'\\''")}'`);
+      return { content: [{ type: "text", text: "Clipboard updated." }] };
+    } catch (e) { return { content: [{ type: "text", text: e.message }], isError: true }; }
   }
 
   if (name === "get_battery") {
     try {
       const { stdout } = await execPromise("termux-battery-status");
-      return {
-        content: [{ type: "text", text: stdout.trim() }],
-      };
-    } catch (error) {
-      return {
-        content: [{ type: "text", text: `Error getting battery status: ${error.message}` }],
-        isError: true,
-      };
-    }
+      return { content: [{ type: "text", text: stdout.trim() }] };
+    } catch (e) { return { content: [{ type: "text", text: e.message }], isError: true }; }
   }
 
   if (name === "speak") {
-    const text = args.text;
     try {
-      const safeText = text.replace(/'/g, "'\\''");
-      // Use standard termux-tts-speak
-      await execPromise(`termux-tts-speak '${safeText}'`);
-      return {
-        content: [{ type: "text", text: `Spoke: "${text}"` }],
-      };
-    } catch (error) {
-      return {
-        content: [{ type: "text", text: `Error speaking text: ${error.message}` }],
-        isError: true,
-      };
-    }
+      await execPromise(`termux-tts-speak '${args.text.replace(/'/g, "'\\''")}'`);
+      return { content: [{ type: "text", text: `Spoke: ${args.text}` }] };
+    } catch (e) { return { content: [{ type: "text", text: e.message }], isError: true }; }
   }
 
   if (name === "notify") {
-    const { title, content } = args;
     try {
-      const safeTitle = title.replace(/'/g, "'\\''");
-      const safeContent = content.replace(/'/g, "'\\''");
-      await execPromise(`termux-notification --title '${safeTitle}' --content '${safeContent}'`);
+      await execPromise(`termux-notification --title '${args.title.replace(/'/g, "'\\''")}' --content '${args.content.replace(/'/g, "'\\''")}'`);
+      return { content: [{ type: "text", text: "Notification sent." }] };
+    } catch (e) { return { content: [{ type: "text", text: e.message }], isError: true }; }
+  }
+
+  if (name === "toast") {
+    try {
+      await execPromise(`termux-toast ${args.short ? "-s" : ""} '${args.text.replace(/'/g, "'\\''")}'`);
+      return { content: [{ type: "text", text: "Toast shown." }] };
+    } catch (e) { return { content: [{ type: "text", text: e.message }], isError: true }; }
+  }
+
+  // --- New Data Management Tools ---
+
+  if (name === "db_query") {
+    try {
+      const { stdout } = await execPromise(`sqlite3 -header -column ${DB_PATH} "${args.sql.replace(/"/g, '""')}"`);
       return {
-        content: [{ type: "text", text: `Notification sent: ${title}` }],
+        content: [{ type: "text", text: stdout.trim() || "Query executed successfully (No output)." }],
       };
     } catch (error) {
       return {
-        content: [{ type: "text", text: `Error sending notification: ${error.message}` }],
+        content: [{ type: "text", text: `SQL Error: ${error.message}` }],
         isError: true,
       };
     }
   }
 
-  if (name === "toast") {
-    const { text, short } = args;
+  if (name === "db_analyze") {
+    const { table, column } = args;
+    const sql = `SELECT COUNT(${column}) as count, AVG(${column}) as avg, MIN(${column}) as min, MAX(${column}) as max FROM ${table};`;
     try {
-      const safeText = text.replace(/'/g, "'\\''");
-      const flags = short ? "-s" : "";
-      await execPromise(`termux-toast ${flags} '${safeText}'`);
+      const { stdout } = await execPromise(`sqlite3 -header -column ${DB_PATH} "${sql}"`);
       return {
-        content: [{ type: "text", text: `Toast shown: "${text}"` }],
+        content: [{ type: "text", text: `Analysis for ${table}.${column}:\n${stdout.trim()}` }],
       };
     } catch (error) {
       return {
-        content: [{ type: "text", text: `Error showing toast: ${error.message}` }],
+        content: [{ type: "text", text: `Analysis Error: ${error.message}` }],
+        isError: true,
+      };
+    }
+  }
+
+  if (name === "db_export_json") {
+    const { table, limit = 100 } = args;
+    try {
+      const { stdout } = await execPromise(`sqlite3 -json ${DB_PATH} "SELECT * FROM ${table} LIMIT ${limit};"`);
+      return {
+        content: [{ type: "text", text: stdout.trim() || "[]" }],
+      };
+    } catch (error) {
+      return {
+        content: [{ type: "text", text: `Export Error: ${error.message}` }],
         isError: true,
       };
     }
