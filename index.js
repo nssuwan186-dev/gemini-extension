@@ -20,7 +20,7 @@ const server = new Server(
     capabilities: {
       tools: {},
       prompts: {},
-      completion: {},
+      completions: {}, // Standardized to match SDK expectations
     },
   }
 );
