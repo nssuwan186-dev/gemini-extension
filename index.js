@@ -189,6 +189,20 @@ server.setRequestHandler(ListToolsRequestSchema, async () => {
           required: ["url", "table"],
         },
       },
+      {
+        name: "erp_report",
+        description: "Generates an integrated ERP report by joining Core, Operations, and Finance data.",
+        inputSchema: {
+          type: "object",
+          properties: {
+            report_type: {
+              type: "string",
+              description: "Type of report: 'revenue_by_guest', 'room_occupancy', or 'daily_finance'.",
+            },
+          },
+          required: ["report_type"],
+        },
+      },
     ],
   };
 });
@@ -197,7 +211,29 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
   const { name, arguments: args } = request.params;
   const DB_PATH = "/data/data/com.termux/files/home/data/master_data/master.db";
 
-  // ... (Existing tool handlers)
+  // ... (Previous tool handlers)
+
+  if (name === "erp_report") {
+    let sql = "";
+    if (args.report_type === "revenue_by_guest") {
+      sql = `
+        SELECT G.full_name, COUNT(B.booking_id) as total_bookings, SUM(T.amount) as total_spent
+        FROM Master_Guests G
+        LEFT JOIN Master_Bookings B ON G.guest_id = B.guest_id
+        LEFT JOIN Master_Transactions T ON B.booking_id = T.booking_id
+        GROUP BY G.guest_id;
+      `;
+    } else if (args.report_type === "daily_finance") {
+      sql = `SELECT trans_date, category, amount, trans_type FROM Master_Transactions ORDER BY trans_date DESC LIMIT 20;`;
+    } else {
+      sql = `SELECT 'Invalid report type' as error;`;
+    }
+
+    try {
+      const { stdout } = await execPromise(`sqlite3 -header -column ${DB_PATH} "${sql}"`);
+      return { content: [{ type: "text", text: `ERP Report (${args.report_type}):\n${stdout.trim()}` }] };
+    } catch (e) { return { content: [{ type: "text", text: e.message }], isError: true }; }
+  }
 
   if (name === "github_fetch_csv") {
     const { url, table } = args;
@@ -210,16 +246,25 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
         file.on("finish", async () => {
           file.close();
           try {
-            // Data Engineering Logic: Import CSV to SQLite
-            // .import command is standard for CSV import in sqlite3
+            // Import CSV to SQLite
             const cmd = `sqlite3 ${DB_PATH} ".mode csv" ".import ${tempFilePath} ${table}"`;
             await execPromise(cmd);
-            fs.unlinkSync(tempFilePath); // Clean up
+            
+            // Data Lineage: Record the provenance of the data
+            const countCmd = `sqlite3 ${DB_PATH} "SELECT count(*) FROM ${table};"`;
+            const { stdout: rowCount } = await execPromise(countCmd);
+            
+            const lineageSql = `INSERT INTO data_lineage (table_name, source_url, row_count, status) VALUES ('${table}', '${url}', ${rowCount.trim()}, 'SUCCESS');`;
+            await execPromise(`sqlite3 ${DB_PATH} "${lineageSql}"`);
+
+            fs.unlinkSync(tempFilePath);
             resolve({
-              content: [{ type: "text", text: `Successfully imported data from GitHub into table: ${table}` }],
+              content: [{ type: "text", text: `Successfully imported ${rowCount.trim()} rows into ${table}. Lineage recorded for transparency.` }],
             });
           } catch (error) {
             if (fs.existsSync(tempFilePath)) fs.unlinkSync(tempFilePath);
+            const errorLineage = `INSERT INTO data_lineage (table_name, source_url, status) VALUES ('${table}', '${url}', 'FAILED: ${error.message.replace(/'/g, "''")}');`;
+            await execPromise(`sqlite3 ${DB_PATH} "${errorLineage}"`);
             resolve({
               content: [{ type: "text", text: `Import Error: ${error.message}` }],
               isError: true,
