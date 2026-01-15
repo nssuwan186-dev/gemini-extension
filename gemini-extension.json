@@ -1,0 +1,14 @@
+{
+  "name": "gemini-extension",
+  "version": "1.0.0",
+  "description": "A basic Gemini extension with a ping tool",
+  "contextFileName": "GEMINI.md",
+  "mcpServers": {
+    "ping-server": {
+      "command": "node",
+      "args": [
+        "${extensionPath}/index.js"
+      ]
+    }
+  }
+}
