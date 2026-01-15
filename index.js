@@ -68,6 +68,56 @@ server.setRequestHandler(ListToolsRequestSchema, async () => {
           properties: {},
         },
       },
+      {
+        name: "speak",
+        description: "Speaks the provided text using the device's Text-to-Speech engine.",
+        inputSchema: {
+          type: "object",
+          properties: {
+            text: {
+              type: "string",
+              description: "The text to speak.",
+            },
+          },
+          required: ["text"],
+        },
+      },
+      {
+        name: "notify",
+        description: "Shows a system notification.",
+        inputSchema: {
+          type: "object",
+          properties: {
+            title: {
+              type: "string",
+              description: "The title of the notification.",
+            },
+            content: {
+              type: "string",
+              description: "The content/body of the notification.",
+            },
+          },
+          required: ["title", "content"],
+        },
+      },
+      {
+        name: "toast",
+        description: "Shows a short toast message on the screen.",
+        inputSchema: {
+          type: "object",
+          properties: {
+            text: {
+              type: "string",
+              description: "The message to display.",
+            },
+            short: {
+              type: "boolean",
+              description: "If true, shows for a short duration. Default is false (long).",
+            },
+          },
+          required: ["text"],
+        },
+      },
     ],
   };
 });
@@ -121,6 +171,57 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
     } catch (error) {
       return {
         content: [{ type: "text", text: `Error getting battery status: ${error.message}` }],
+        isError: true,
+      };
+    }
+  }
+
+  if (name === "speak") {
+    const text = args.text;
+    try {
+      const safeText = text.replace(/'/g, "'\\''");
+      // Use standard termux-tts-speak
+      await execPromise(`termux-tts-speak '${safeText}'`);
+      return {
+        content: [{ type: "text", text: `Spoke: "${text}"` }],
+      };
+    } catch (error) {
+      return {
+        content: [{ type: "text", text: `Error speaking text: ${error.message}` }],
+        isError: true,
+      };
+    }
+  }
+
+  if (name === "notify") {
+    const { title, content } = args;
+    try {
+      const safeTitle = title.replace(/'/g, "'\\''");
+      const safeContent = content.replace(/'/g, "'\\''");
+      await execPromise(`termux-notification --title '${safeTitle}' --content '${safeContent}'`);
+      return {
+        content: [{ type: "text", text: `Notification sent: ${title}` }],
+      };
+    } catch (error) {
+      return {
+        content: [{ type: "text", text: `Error sending notification: ${error.message}` }],
+        isError: true,
+      };
+    }
+  }
+
+  if (name === "toast") {
+    const { text, short } = args;
+    try {
+      const safeText = text.replace(/'/g, "'\\''");
+      const flags = short ? "-s" : "";
+      await execPromise(`termux-toast ${flags} '${safeText}'`);
+      return {
+        content: [{ type: "text", text: `Toast shown: "${text}"` }],
+      };
+    } catch (error) {
+      return {
+        content: [{ type: "text", text: `Error showing toast: ${error.message}` }],
         isError: true,
       };
     }
